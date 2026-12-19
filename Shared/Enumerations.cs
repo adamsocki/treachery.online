@@ -820,7 +820,7 @@ public enum AuctionType
     BlackMarketOnceAround = 30,
     BlackMarketSilent = 40,
     WhiteOnceAround = 60,
-    WhiteSilent = 70
+    WhiteSilent = 70     
 }
 
 public enum JuiceType

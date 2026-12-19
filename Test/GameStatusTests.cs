@@ -94,7 +94,7 @@ public sealed class GameStatusTests
         Assert.IsFalse(status.GetMessage(player, false).ToString(DefaultSkin.Default).StartsWith("Unknown phase"));
     }
 
-    private static Game CreateBiddingGame(Phase phase, AuctionType auction)
+    internal static Game CreateBiddingGame(Phase phase, AuctionType auction) // private to internal for testing purposes : socki
     {
         var game = new Game();
         game.Settings.NumberOfPlayers = 3;
