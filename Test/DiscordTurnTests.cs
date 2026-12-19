@@ -47,4 +47,57 @@ public sealed class DiscordTurnTests
         optedInToDiscordTurnNotifications[42] = "@everyone"; 
         Assert.IsEmpty(DiscordTurns.Waiting(game, optedInToDiscordTurnNotifications)); 
     }
+
+    [TestMethod]
+    public void PlayerWhoDidNotOptInIsSkipped()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    public void InvalidDiscordIdsAreSkipped()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        string[] badIds = new string[]
+        {
+            "",                         // empty
+            "12345",                    // too short
+            "123456789012345678901",    // too long (21 digits)
+            "011111111111111111",       // starts with 0
+            "11111111111111111a",       // has a letter
+            "<@111111111111111111>",    // mention syntax, not a bare ID
+            "111111111111111111\n",     // trailing newline
+        };
+        for (int i = 0; i < badIds.Length; i++)
+        {
+            Dictionary<int, string> optedIn = new Dictionary<int, string>();
+            optedIn.Add(41, badIds[i]);
+            optedIn.Add(42, B);
+            CollectionAssert.AreEqual(new[] { B }, DiscordTurns.Waiting(game, optedIn), "Bad ID: " + badIds[i]);
+        }
+    }
+
+    [TestMethod]
+    public void SameDiscordIdIsMentionedOnlyOnce()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, A);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    public void ObserverIsSkippedEvenWithASeat()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        game.Participation.Observers.Add(42);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, B);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.Waiting(game, optedIn));
+    }
 }
