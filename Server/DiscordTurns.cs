@@ -127,4 +127,17 @@ public static class DiscordTurns
         }
         return ids;
     }
+
+    // Finds one game's waits. A new game or a changed channel link starts with an empty set.
+    public static DiscordGameWaits WaitsFor(Dictionary<string, DiscordGameWaits> games, string gameId, int revision)
+    {
+        games.TryGetValue(gameId, out DiscordGameWaits? found);
+        if (found == null || found.Revision != revision)
+        {
+            found = new DiscordGameWaits();
+            found.Revision = revision;
+            games[gameId] = found;
+        }
+        return found;
+    }
 }

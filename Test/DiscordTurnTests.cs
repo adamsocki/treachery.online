@@ -463,4 +463,66 @@ public sealed class DiscordTurnTests
         CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(hostWaits, start.AddMinutes(5), delays));
         Assert.IsEmpty(DiscordTurns.TakeDue(playerWaits, start.AddMinutes(5), delays));
     }
+
+    // Checks one game the way the server will, and returns who gets pinged in that game's channel.
+    private static List<string> Check(Dictionary<string, DiscordGameWaits> games, string gameId, int turn, List<string> waiting, string? actedId, DateTime now)
+    {
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);
+        DiscordGameWaits game = DiscordTurns.WaitsFor(games, gameId, 1);
+        DiscordTurns.Observe(game.Players, turn, Phase.Bidding, waiting, actedId, now);
+        return DiscordTurns.TakeDue(game.Players, now, delays);
+    }
+
+    [TestMethod]
+    public void TwoGamesPingTheSamePlayerSeparately()
+    {
+        Dictionary<string, DiscordGameWaits> games = new Dictionary<string, DiscordGameWaits>();
+        List<string> waitingForA = new List<string>();
+        waitingForA.Add(A);
+        List<string> nobody = new List<string>();
+        DateTime now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        // Both games need A, so A is pinged once in each.
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-1", 1, waitingForA, null, now));
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-2", 1, waitingForA, null, now));
+
+        // Checking again in the other order pings nobody.
+        Assert.IsEmpty(Check(games, "game-2", 1, waitingForA, null, now));
+        Assert.IsEmpty(Check(games, "game-1", 1, waitingForA, null, now));
+
+        // A passes in game 1. Game 2 is still the same wait.
+        Assert.IsEmpty(Check(games, "game-1", 1, nobody, A, now));
+        Assert.IsEmpty(Check(games, "game-2", 1, waitingForA, null, now));
+
+        // Game 1 needs A again, so only game 1 pings.
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-1", 1, waitingForA, null, now));
+        Assert.IsEmpty(Check(games, "game-2", 1, waitingForA, null, now));
+
+        // A opts out of game 1, so Waiting leaves them out. Both games start turn 2, and only game 2 pings.
+        Assert.IsEmpty(Check(games, "game-1", 2, nobody, null, now));
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-2", 2, waitingForA, null, now));
+    }
+
+    [TestMethod]
+    public void ChangingTheChannelStartsThatGameFresh()
+    {
+        Dictionary<string, DiscordGameWaits> games = new Dictionary<string, DiscordGameWaits>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);
+        DateTime now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-1", 1, waiting, null, now));
+        CollectionAssert.AreEqual(new[] { A }, Check(games, "game-2", 1, waiting, null, now));
+
+        // Game 1's channel link is replaced, so its revision goes from 1 to 2. A hasn't been pinged there yet.
+        DiscordGameWaits replaced = DiscordTurns.WaitsFor(games, "game-1", 2);
+        DiscordTurns.Observe(replaced.Players, 1, Phase.Bidding, waiting, null, now);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(replaced.Players, now, delays));
+
+        // Game 2 is untouched, and game 1's old waits are gone.
+        Assert.IsEmpty(Check(games, "game-2", 1, waiting, null, now));
+        Assert.AreEqual(2, games.Count);
+    }
 }
