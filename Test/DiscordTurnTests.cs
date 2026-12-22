@@ -100,4 +100,91 @@ public sealed class DiscordTurnTests
         optedIn.Add(42, B);
         CollectionAssert.AreEqual(new[] { A }, DiscordTurns.Waiting(game, optedIn));
     }
+
+    [TestMethod]
+    public void GameNotStartedPingsNobody()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        // CurrentPhase has a private setter, so set it the same way CreateBiddingGame does.
+        typeof(Game).GetProperty(nameof(Game.CurrentPhase))!.SetValue(game, Phase.AwaitingPlayers);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, B);
+        Assert.IsEmpty(DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    public void GameEndedPingsNobody()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        // The bidding phase stays in place, so only the Ended check stops the pings.
+        game.CurrentMainPhase = MainPhase.Ended;
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, B);
+        Assert.IsEmpty(DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    public void HostOnlyStepIsNotATurn()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        // At the start of bidding, only the host can act ("Continue the Bidding phase").
+        typeof(Game).GetProperty(nameof(Game.CurrentPhase))!.SetValue(game, Phase.BeginningOfBidding);
+        // Check the setup really is a host-only step.
+        Assert.IsTrue(GameStatus.DetermineStatus(game, null, false).WaitingForHost);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, B);
+        Assert.IsEmpty(DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    public void BotSeatPingsNobody()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(44, "444444444444444444");
+
+        // A person in seat 2 gets pinged.
+        game.Participation.SeatedPlayers.Add(44, 2);
+        CollectionAssert.AreEqual(new[] { "444444444444444444" }, DiscordTurns.Waiting(game, optedIn));
+
+        // They leave and a bot takes over. Their opt-in is still saved.
+        game.Participation.SeatedPlayers.Remove(44);
+        Player bot = game.Players[2];
+        Assert.IsTrue(bot.IsBot);
+
+        // The game is waiting on the bot, but nobody gets pinged.
+        Assert.IsTrue(GameStatus.DetermineStatus(game, bot, true).WaitingForMe(bot, false));
+        Assert.IsEmpty(DiscordTurns.Waiting(game, optedIn));
+    }
+
+    [TestMethod]
+    [DataRow(Phase.Bidding, AuctionType.Normal)]
+    [DataRow(Phase.Bidding, AuctionType.WhiteOnceAround)]
+    [DataRow(Phase.BlackMarketBidding, AuctionType.BlackMarketNormal)]
+    [DataRow(Phase.BlackMarketBidding, AuctionType.BlackMarketOnceAround)]
+    public void AuctionPingsOnlyTheCurrentBidder(Phase phase, AuctionType auction)
+    {
+        // Seat a person in all three seats, each with their own Discord ID.
+        Game game = GameStatusTests.CreateBiddingGame(phase, auction);
+        string[] idBySeat = new string[] { A, B, "444444444444444444" };
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        for (int seat = 0; seat < idBySeat.Length; seat++)
+        {
+            game.Participation.SeatedPlayers.Add(41 + seat, seat);
+            optedIn.Add(41 + seat, idBySeat[seat]);
+        }
+
+        // Only the current bidder gets pinged.
+        int firstSeat = game.BidSequence!.CurrentPlayer!.Seat;
+        CollectionAssert.AreEqual(new[] { idBySeat[firstSeat] }, DiscordTurns.Waiting(game, optedIn));
+
+        // The bid moves on, so only the next bidder gets pinged.
+        game.BidSequence.NextPlayer();
+        int nextSeat = game.BidSequence.CurrentPlayer!.Seat;
+        Assert.AreNotEqual(firstSeat, nextSeat);
+        CollectionAssert.AreEqual(new[] { idBySeat[nextSeat] }, DiscordTurns.Waiting(game, optedIn));
+    }
 }
