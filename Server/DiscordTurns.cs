@@ -65,4 +65,66 @@ public static class DiscordTurns
         }
         return ids;
     }
+
+    // Records who the game is waiting on and since when. actedId is the Discord ID of whoever just moved, or null if nobody did.
+    // Keep one list of waits for players and another for hosts.
+    public static void Observe(List<DiscordWait> waits, int turn, Phase phase, List<string> waiting, string? actedId, DateTime now)
+    {
+        for (int i = waits.Count - 1; i >= 0; i--) // goes backwards, so removing one doesn't skip the next
+        {
+            if (!waiting.Contains(waits[i].DiscordId))
+            {   // the game no longer needs them.
+                waits.RemoveAt(i);
+            }
+        }
+        foreach (string id in waiting)
+        {
+            bool known = false;
+            foreach (DiscordWait wait in waits)
+            {
+                if (wait.DiscordId == id)
+                {
+                    known = true;
+                    if (id == actedId || wait.Turn != turn || wait.Phase != phase)
+                    {   // they just moved, or the game moved on, and they're needed again. Their wait starts over.
+                        wait.Turn = turn;
+                        wait.Phase = phase;
+                        wait.Since = now;
+                        wait.Sent = false;
+                    }
+                }
+            }
+            if (known)
+            {   // already on the list, so this is the same wait.
+                continue;
+            }
+            DiscordWait added = new DiscordWait();
+            added.DiscordId = id;
+            added.Turn = turn;
+            added.Phase = phase;
+            added.Since = now;
+            waits.Add(added);
+        }
+    }
+
+    // Returns the Discord IDs to ping now, and marks them as pinged.
+    public static List<string> TakeDue(List<DiscordWait> waits, DateTime now, IReadOnlyDictionary<string, TimeSpan> delays)
+    {
+        List<string> ids = new List<string>();
+        foreach (DiscordWait wait in waits)
+        {
+            if (wait.Sent)
+            {   // already pinged for this wait.
+                continue;
+            }
+            delays.TryGetValue(wait.DiscordId, out TimeSpan delay); // no saved choice means zero, which is "Right away"
+            if (now - wait.Since < delay)
+            {   // they haven't been awaited long enough yet.
+                continue;
+            }
+            wait.Sent = true;
+            ids.Add(wait.DiscordId);
+        }
+        return ids;
+    }
 }

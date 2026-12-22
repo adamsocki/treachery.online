@@ -289,4 +289,178 @@ public sealed class DiscordTurnTests
         hostOptedIn.Add(43, "@everyone");
         CollectionAssert.AreEqual(new[] { A }, DiscordTurns.WaitingHosts(game, hostOptedIn));
     }
+
+    [TestMethod]
+    public void RightAwayPingsOnceThenNotAgain()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero); // zero means "Right away"
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        // The game starts waiting on A, so A is pinged.
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start, delays));
+
+        // Ten minutes later it's the same wait, so no second ping.
+        DateTime later = start.AddMinutes(10);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, later);
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, later, delays));
+    }
+
+    [TestMethod]
+    public void ActingAndBeingAwaitedAgainPingsAgain()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start, delays));
+
+        // A moves, and the game needs A again straight away. That's a new wait.
+        DateTime later = start.AddMinutes(1);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, A, later);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, later, delays));
+    }
+
+    [TestMethod]
+    public void EachPersonIsPingedAfterTheirOwnDelay()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        waiting.Add(B);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);            // A chose "Right away"
+        delays.Add(B, TimeSpan.FromMinutes(5));  // B chose "after 5 minutes"
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+
+        // Only A is pinged at first, and B still isn't one second before the 5 minutes are up.
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start, delays));
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddSeconds(299), delays));
+
+        // At exactly 5 minutes B is pinged, then not again.
+        CollectionAssert.AreEqual(new[] { B }, DiscordTurns.TakeDue(waits, start.AddMinutes(5), delays));
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(6), delays));
+    }
+
+    [TestMethod]
+    public void MovingInTimeCancelsThePing()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waitingForB = new List<string>();
+        waitingForB.Add(B);
+        List<string> waitingForNobody = new List<string>();
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(B, TimeSpan.FromMinutes(5));
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waitingForB, null, start);
+
+        // B moves after 2 minutes, so there's no ping when the 5 minutes are up.
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waitingForNobody, B, start.AddMinutes(2));
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(5), delays));
+
+        // The bidding comes back to B at 10 minutes, so the 5 minutes start again from there.
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waitingForB, null, start.AddMinutes(10));
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(14), delays));
+        CollectionAssert.AreEqual(new[] { B }, DiscordTurns.TakeDue(waits, start.AddMinutes(15), delays));
+    }
+
+    [TestMethod]
+    [DataRow(1, Phase.BlackMarketBidding)] // only the phase changes
+    [DataRow(2, Phase.Bidding)]            // only the turn changes
+    public void NewTurnOrPhaseIsANewWait(int newTurn, Phase newPhase)
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start, delays));
+
+        // The game moves on, but it still needs A. That's a new wait.
+        DateTime later = start.AddMinutes(1);
+        DiscordTurns.Observe(waits, newTurn, newPhase, waiting, null, later);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, later, delays));
+
+        // Checking again changes nothing.
+        DiscordTurns.Observe(waits, newTurn, newPhase, waiting, null, later);
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, later, delays));
+    }
+
+    [TestMethod]
+    public void SwitchingChoiceAfterAPingDoesNotPingAgain()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.Zero);
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start, delays));
+
+        // A switches to "after 5 minutes", then back to "Right away". It's still the same wait.
+        delays[A] = TimeSpan.FromMinutes(5);
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(6), delays));
+        delays[A] = TimeSpan.Zero;
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(7), delays));
+    }
+
+    [TestMethod]
+    public void ActingRestartsOnlyYourOwnDelay()
+    {
+        List<DiscordWait> waits = new List<DiscordWait>();
+        List<string> waiting = new List<string>();
+        waiting.Add(A);
+        waiting.Add(B);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.FromMinutes(5));
+        delays.Add(B, TimeSpan.FromMinutes(5));
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, null, start);
+
+        // A moves at 3 minutes and is needed again. B hasn't moved.
+        DiscordTurns.Observe(waits, 1, Phase.Bidding, waiting, A, start.AddMinutes(3));
+
+        // B's 5 minutes still count from the start. A's count from 3 minutes.
+        CollectionAssert.AreEqual(new[] { B }, DiscordTurns.TakeDue(waits, start.AddMinutes(5), delays));
+        Assert.IsEmpty(DiscordTurns.TakeDue(waits, start.AddMinutes(7), delays));
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(waits, start.AddMinutes(8), delays));
+    }
+
+    [TestMethod]
+    public void SlowHostStepPingsOnlyOptedInHosts()
+    {
+        // 41 and 42 both play and host. Both want turn alerts, but only 41 wants host alerts.
+        Game game = HostStepTable();
+        game.Participation.Hosts.Add(41);
+        game.Participation.Hosts.Add(42);
+        Dictionary<int, string> optedIn = new Dictionary<int, string>();
+        optedIn.Add(41, A);
+        optedIn.Add(42, B);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        Dictionary<string, TimeSpan> delays = new Dictionary<string, TimeSpan>();
+        delays.Add(A, TimeSpan.FromMinutes(5));
+        delays.Add(B, TimeSpan.FromMinutes(5));
+        List<DiscordWait> playerWaits = new List<DiscordWait>();
+        List<DiscordWait> hostWaits = new List<DiscordWait>();
+        DateTime start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        DiscordTurns.Observe(playerWaits, game.CurrentTurn, game.CurrentPhase, DiscordTurns.Waiting(game, optedIn), null, start);
+        DiscordTurns.Observe(hostWaits, game.CurrentTurn, game.CurrentPhase, DiscordTurns.WaitingHosts(game, hostOptedIn), null, start);
+
+        // Nobody is pinged early. At 5 minutes only the host who asked is pinged.
+        Assert.IsEmpty(DiscordTurns.TakeDue(hostWaits, start.AddMinutes(4), delays));
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.TakeDue(hostWaits, start.AddMinutes(5), delays));
+        Assert.IsEmpty(DiscordTurns.TakeDue(playerWaits, start.AddMinutes(5), delays));
+    }
 }
