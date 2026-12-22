@@ -40,4 +40,29 @@ public static class DiscordTurns
         }
         return ids;
     }
+
+    // Returns the Discord IDs of hosts to ping when the game is stuck on a host-only step.
+    public static List<string> WaitingHosts(Game game, IReadOnlyDictionary<int, string> hostOptedIn)
+    {
+        List<string> ids = new List<string>();
+        if (game.CurrentPhase <= Phase.AwaitingPlayers || game.CurrentMainPhase == MainPhase.Ended)
+        {   // before the game starts or after it ends, nobody is waiting.
+            return ids;
+        }
+        GameStatus status = GameStatus.DetermineStatus(game, null, false);
+        if (!status.WaitingForHost)
+        {   // the game is waiting on players, not the host.
+            return ids;
+        }
+        foreach (int userId in game.Participation.Hosts) // goes through every current host
+        {
+            hostOptedIn.TryGetValue(userId, out string? id);
+            if (id == null || !Regex.IsMatch(id, @"\A[1-9][0-9]{16,19}\z") || ids.Contains(id)) // same Discord ID check as Waiting
+            {
+                continue;
+            }
+            ids.Add(id);
+        }
+        return ids;
+    }
 }

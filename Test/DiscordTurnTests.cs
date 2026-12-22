@@ -187,4 +187,106 @@ public sealed class DiscordTurnTests
         Assert.AreNotEqual(firstSeat, nextSeat);
         CollectionAssert.AreEqual(new[] { idBySeat[nextSeat] }, DiscordTurns.Waiting(game, optedIn));
     }
+
+    [TestMethod]
+    public void HostStepPingsOptedInHost()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        // At the start of bidding, only the host can act ("Continue the Bidding phase").
+        typeof(Game).GetProperty(nameof(Game.CurrentPhase))!.SetValue(game, Phase.BeginningOfBidding);
+        Assert.IsTrue(GameStatus.DetermineStatus(game, null, false).WaitingForHost);
+
+        // User 41 is the host. User 42 is only a player.
+        game.Participation.Hosts.Clear();
+        game.Participation.Hosts.Add(41);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        hostOptedIn.Add(42, B);
+
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    // A game stopped at the start of bidding, where only the host can act. No hosts yet.
+    private static Game HostStepTable()
+    {
+        Game game = Table(AuctionType.WhiteSilent);
+        typeof(Game).GetProperty(nameof(Game.CurrentPhase))!.SetValue(game, Phase.BeginningOfBidding);
+        game.Participation.Hosts.Clear();
+        return game;
+    }
+
+    [TestMethod]
+    public void HostWhoIsNotPlayingIsPinged()
+    {
+        Game game = HostStepTable();
+        // 43 is only watching. 45 has no seat and isn't watching.
+        game.Participation.Hosts.Add(43);
+        game.Participation.Hosts.Add(45);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(43, A);
+        hostOptedIn.Add(45, B);
+        CollectionAssert.AreEquivalent(new[] { A, B }, DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    [TestMethod]
+    public void HostWhoDidNotOptInIsSkipped()
+    {
+        Game game = HostStepTable();
+        game.Participation.Hosts.Add(41);
+        game.Participation.Hosts.Add(42);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(42, B);
+        CollectionAssert.AreEqual(new[] { B }, DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    [TestMethod]
+    public void FormerHostIsNotPinged()
+    {
+        Game game = HostStepTable();
+        game.Participation.Hosts.Add(41);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.WaitingHosts(game, hostOptedIn));
+
+        // They lose the host role, but their opt-in is still saved.
+        game.Participation.Hosts.Remove(41);
+        Assert.IsEmpty(DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    [TestMethod]
+    public void PlayerTurnDoesNotPingHost()
+    {
+        // The game is waiting on players' bids, not on the host.
+        Game game = Table(AuctionType.WhiteSilent);
+        game.Participation.Hosts.Clear();
+        game.Participation.Hosts.Add(41);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        Assert.IsEmpty(DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    [TestMethod]
+    public void EndedGameDoesNotPingHost()
+    {
+        Game game = HostStepTable();
+        game.CurrentMainPhase = MainPhase.Ended;
+        game.Participation.Hosts.Add(41);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        Assert.IsEmpty(DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
+
+    [TestMethod]
+    public void BadOrRepeatedHostIdsAreSkipped()
+    {
+        Game game = HostStepTable();
+        game.Participation.Hosts.Add(41);
+        game.Participation.Hosts.Add(42);
+        game.Participation.Hosts.Add(43);
+        Dictionary<int, string> hostOptedIn = new Dictionary<int, string>();
+        hostOptedIn.Add(41, A);
+        hostOptedIn.Add(42, A);
+        hostOptedIn.Add(43, "@everyone");
+        CollectionAssert.AreEqual(new[] { A }, DiscordTurns.WaitingHosts(game, hostOptedIn));
+    }
 }
