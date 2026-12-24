@@ -47,6 +47,9 @@ public interface IGameHub
     Task<Result<ServerStatus>> RequestCancelGame(string userToken, string scheduledGameId);
     Task<Result<ServerStatus>> RequestSubscribeGame(string userToken, string scheduledGameId, SubscriptionType subscription);
     
+    //Discord
+    Task<Result<DiscordSettings>> RequestDiscordSettings(string userToken, string gameId);
+
     //Game Events
     Task<VoidResult> SetTimer(string userToken, string gameId, int value);
     Task<VoidResult> RequestEstablishPlayers(string userToken, string gameId, EstablishPlayers e);
