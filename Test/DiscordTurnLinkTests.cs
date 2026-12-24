@@ -11,7 +11,7 @@ namespace Treachery.Test;
 [TestClass]
 public sealed class DiscordTurnLinkTests
 {
-    private static int nextUserId = 500000; // keeps these accounts apart from other tests, because the server shares its logins
+    private static int nextUserId = 700000; // keeps these accounts apart from other tests, because the server shares its logins
     private SqliteConnection connection = null!;
     private GameHub hub = null!;
 
