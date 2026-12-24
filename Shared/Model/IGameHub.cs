@@ -49,6 +49,8 @@ public interface IGameHub
     
     //Discord
     Task<Result<DiscordSettings>> RequestDiscordSettings(string userToken, string gameId);
+    Task<Result<DiscordApprovalPage>> RequestConnectDiscordChannel(string userToken, string gameId);
+    Task<Result<DiscordApprovalPage>> RequestConnectDiscordAccount(string userToken, string gameId);
 
     //Game Events
     Task<VoidResult> SetTimer(string userToken, string gameId, int value);

@@ -1140,6 +1140,7 @@ public class Skin : IDescriber
             ErrorType.MembershipRequired => "Advanced bots are available to members only",
             ErrorType.MembershipUnavailable => "Memberships are currently unavailable. Please try again later.",
             ErrorType.MembershipNotFound => "No membership found for this account",
+            ErrorType.DiscordUnavailable => "Discord notifications are not available on this server",
             
             _ => throw new ArgumentOutOfRangeException(nameof(e), e, null)
         };

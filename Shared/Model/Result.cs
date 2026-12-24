@@ -66,5 +66,6 @@ public enum ErrorType
     ConnectionUnavailable,
     MembershipRequired,
     MembershipUnavailable,
-    MembershipNotFound
+    MembershipNotFound,
+    DiscordUnavailable
 }

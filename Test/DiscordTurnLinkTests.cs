@@ -13,6 +13,7 @@ public sealed class DiscordTurnLinkTests
 {
     private static int nextUserId = 700000; // keeps these accounts apart from other tests, because the server shares its logins
     private SqliteConnection connection = null!;
+    private IConfiguration configuration = null!;
     private GameHub hub = null!;
 
     // A real server hub on a throwaway in-memory database, with nobody connected to it.
@@ -23,7 +24,9 @@ public sealed class DiscordTurnLinkTests
         connection.Open();
         Dictionary<string, string?> settings = new Dictionary<string, string?>();
         settings.Add("ConnectionStrings:TreacheryDatabase", connection.ConnectionString);
-        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        settings.Add("SiteUrl", "https://treachery.example/");
+        settings.Add("DiscordClientId", "123456789");
+        configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         DbContextOptions<TreacheryContext> options = new DbContextOptionsBuilder<TreacheryContext>().UseSqlite(connection.ConnectionString).Options;
         using TreacheryContext db = new TreacheryContext(options, configuration);
         db.Database.EnsureCreated();
@@ -145,5 +148,92 @@ public sealed class DiscordTurnLinkTests
         Assert.IsFalse(toPlayer.Contents!.CanManageChannel);
         Assert.IsTrue(toPlayer.Contents.CanGetTurnAlerts);
         Assert.IsFalse(toPlayer.Contents.CanGetHostAlerts);
+    }
+
+    [TestMethod]
+    public async Task OnlyAHostCanStartConnectingAChannel()
+    {
+        string host = await SignIn("Host");
+        string player = await SignIn("Player");
+        string watcher = await SignIn("Watcher");
+        string outsider = await SignIn("Outsider");
+        Result<GameInitInfo> created = await hub.RequestCreateGame("Game", host, "", "", "");
+        string gameId = created.Contents!.GameId;
+        Assert.IsTrue((await hub.RequestJoinGame(player, gameId, "", -1)).Success);
+        Assert.IsTrue((await hub.RequestObserveGame(watcher, gameId, "")).Success);
+
+        string[] refused = new string[] { player, watcher, outsider };
+        foreach (string login in refused)
+        {
+            Result<DiscordApprovalPage> no = await hub.RequestConnectDiscordChannel(login, gameId);
+            Assert.AreEqual(ErrorType.NoHost, no.Error);
+            Assert.IsNull(no.Contents);
+        }
+        Assert.AreEqual(ErrorType.UserNotFound, (await hub.RequestConnectDiscordChannel("made-up", gameId)).Error);
+        Assert.AreEqual(ErrorType.GameNotFound, (await hub.RequestConnectDiscordChannel(host, "made-up")).Error);
+
+        Result<DiscordApprovalPage> yes = await hub.RequestConnectDiscordChannel(host, gameId);
+        Assert.IsTrue(yes.Success);
+        string code = CodeIn(yes.Contents!.Address);
+        Assert.AreEqual("https://discord.com/oauth2/authorize?response_type=code&client_id=123456789&scope=webhook.incoming&state=" + code
+            + "&redirect_uri=https%3A%2F%2Ftreachery.example%2Fdiscord%2Freturn", yes.Contents.Address);
+
+        // The code leads back to this host, this game and this purpose.
+        DiscordApproval? trip = DiscordApprovals.Take(DiscordApprovals.Pending, code, yes.Contents.BrowserKey, DateTime.UtcNow);
+        Assert.IsNotNull(trip);
+        Assert.AreEqual(gameId, trip.GameId);
+        Assert.AreEqual((await hub.GetLoginInfo(host)).Contents!.UserId, trip.UserId);
+        Assert.AreEqual(DiscordOperation.ConnectChannel, trip.Operation);
+    }
+
+    [TestMethod]
+    public async Task PlayersAndHostsCanStartConnectingTheirOwnAccount()
+    {
+        string host = await SignIn("Host");
+        string player = await SignIn("Player");
+        string watcher = await SignIn("Watcher");
+        string outsider = await SignIn("Outsider");
+        Result<GameInitInfo> created = await hub.RequestCreateGame("Game", host, "", "", "");
+        string gameId = created.Contents!.GameId;
+        Assert.IsTrue((await hub.RequestJoinGame(player, gameId, "", -1)).Success);
+        Assert.IsTrue((await hub.RequestObserveGame(watcher, gameId, "")).Success);
+
+        string[] refused = new string[] { watcher, outsider };
+        foreach (string login in refused)
+        {
+            Result<DiscordApprovalPage> no = await hub.RequestConnectDiscordAccount(login, gameId);
+            Assert.AreEqual(ErrorType.UserNotInGame, no.Error);
+            Assert.IsNull(no.Contents);
+        }
+
+        string[] allowed = new string[] { host, player };
+        foreach (string login in allowed)
+        {
+            Result<DiscordApprovalPage> yes = await hub.RequestConnectDiscordAccount(login, gameId);
+            Assert.IsTrue(yes.Success);
+            Assert.Contains("&scope=identify&", yes.Contents!.Address);
+            DiscordApproval? trip = DiscordApprovals.Take(DiscordApprovals.Pending, CodeIn(yes.Contents.Address), yes.Contents.BrowserKey, DateTime.UtcNow);
+            Assert.IsNotNull(trip);
+            Assert.AreEqual((await hub.GetLoginInfo(login)).Contents!.UserId, trip.UserId);
+            Assert.AreEqual(DiscordOperation.ConnectAccount, trip.Operation);
+        }
+    }
+
+    [TestMethod]
+    public async Task ConnectingIsUnavailableUntilTheServerIsSetUpForDiscord()
+    {
+        string host = await SignIn("Host");
+        Result<GameInitInfo> created = await hub.RequestCreateGame("Game", host, "", "", "");
+        configuration["DiscordClientId"] = "";
+
+        Assert.AreEqual(ErrorType.DiscordUnavailable, (await hub.RequestConnectDiscordChannel(host, created.Contents!.GameId)).Error);
+        Assert.AreEqual(ErrorType.DiscordUnavailable, (await hub.RequestConnectDiscordAccount(host, created.Contents.GameId)).Error);
+    }
+
+    // Pulls our random code out of the Discord address.
+    private static string CodeIn(string address)
+    {
+        int start = address.IndexOf("&state=", StringComparison.Ordinal) + "&state=".Length;
+        return address.Substring(start, 64);
     }
 }
